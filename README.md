@@ -260,8 +260,12 @@ and the dashboard before it speaks in public.
 
 `.github/workflows/ci.yml` runs `typecheck`, the vitest suite, and the migration
 harness on every push and pull request. It needs no secrets — nothing in those
-three commands reaches Cloudflare or Bluesky. Deploys stay a local operation, so
-that `cf.sh` can pin and confirm the target account interactively.
+three commands reaches Cloudflare or Bluesky.
+
+Once the repo is connected to Cloudflare Workers Builds (Worker → Settings → Builds),
+every merge to `main` deploys on its own after the typecheck and tests pass. Migrations
+don't run there, so apply them with `./scripts/cf.sh schema` before merging. `cf.sh deploy`
+still works for a deploy from your own machine.
 
 #### Upgrading an existing deployment
 
