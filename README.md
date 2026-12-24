@@ -35,7 +35,7 @@ keeping the LLM prompt short.
 
 - **Vectorize** — semantic index over short candidate lyric lines.
 - **D1** — band/song metadata, the lyric-line corpus, and a fetch cache.
-- **KV** — Bluesky session tokens, the notification cursor, and dedupe sets.
+- **KV** — Bluesky session tokens and dedupe sets.
 - **Cron Triggers** — reply polling, scheduled posts, weekly corpus refresh.
 
 ### Passages, not fragments
@@ -121,13 +121,19 @@ curl -s -X POST "$URL/api/reply-to?key=$KEY" \
   -d '{"url":"https://bsky.app/profile/someone.bsky.social/post/3k2a…"}'
 ```
 
-The bot answers a given post once. Asking again returns
+The bot answers a given post once, and the poller only considers mentions and replies from
+the last 24 hours. Use this route for anything older, or for a post by one of the sibling
+bots, which the poller ignores so they can't answer each other in a loop. Asking again returns
 `{"replied": false, "reason": "already-answered"}` rather than publishing a second
 reply — pass `"force": true` (or tick **reply again** in the panel) when a repeat is
 what you actually want. Exception: a post the poller skipped with `"reason":
 "no-match"` (no suitable lyric at the time) is never marked answered, so pasting it
 here — with no `force` needed — gives it a fresh attempt against the current corpus
 and settings.
+
+If a reply attempt fails with an error, the poller logs it, counts it as `errored` in
+**Recent runs**, marks the post answered and moves on, so it can't hold up other
+mentions. To try that post again, paste it here with **reply again** ticked.
 
 Replying to a post that is itself a reply threads under the original root, not
 under the post you pasted.

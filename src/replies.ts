@@ -2,8 +2,6 @@ import { botHandle, type Env } from "./env";
 import { listMentions, reply, type MentionNotification } from "./bluesky";
 import { matchLyric, composeQuote } from "./match";
 import {
-  getNotifCursor,
-  setNotifCursor,
   isHandled,
   markHandled,
   markRecentlyPosted,
@@ -33,22 +31,44 @@ export function cleanPostText(text: string, handle: string): string {
     .trim();
 }
 
+/**
+ * How far back a poll looks. Must stay well below the 30-day life of a `handled:`
+ * flag: past that, an already-answered mention looks new and gets a second reply.
+ */
+export const MENTION_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Our own other bots, which the poller never answers. Each answers replies to its
+ * posts, so two of them in one thread would answer each other forever, in public.
+ * The manual reply route can still target them.
+ */
+const SIBLING_BOT_DIDS = new Set([
+  "did:plc:5dpkeci4oeiihjhwvpamh3cq", // pop-punk-bot.bsky.social
+  "did:plc:5p6iao2ysk75s2s4mci7hmbw", // grungebot.bsky.social
+  "did:plc:dqf6v66ln6vdvinelyajjzpb", // iamjerbot.bsky.social
+]);
+
 export interface PollStats {
   scanned: number;
   answered: number;
+  /** Mentions whose reply attempt threw (e.g. an AI/model failure). Still marked
+   *  handled — see the loop below — so this counts mentions given up on, not retries. */
+  errored: number;
   /** Why the rest weren't answered, so a quiet run is distinguishable from a broken one. */
   skipped: Partial<Record<"empty" | "unsafe" | "no-match", number>>;
 }
 
 /**
  * Poll notifications and reply to new mentions/replies with a contextual lyric.
- * Idempotent: advances the KV cursor and records handled URIs for every mention
- * that reached a terminal outcome, so overlapping cron runs never double-reply.
- * `no-match` is deliberately not terminal — see the loop below.
+ * Idempotent: re-reads the last MENTION_MAX_AGE_MS on every poll and relies on the
+ * `handled:` flags to skip what earlier runs dealt with.
+ * `no-match` is deliberately not flagged, so it is retried until it ages out — see
+ * the loop below.
  */
 export async function handleMentions(env: Env): Promise<PollStats> {
-  const cursor = await getNotifCursor(env);
-  const { mentions, cursor: next } = await listMentions(env, cursor);
+  const mentions = (await listMentions(env, Date.now() - MENTION_MAX_AGE_MS)).filter(
+    (m) => !SIBLING_BOT_DIDS.has(m.authorDid),
+  );
   const handle = botHandle(env);
 
   // Resolved once for the whole batch, but only if there is a batch. Started
@@ -64,6 +84,7 @@ export async function handleMentions(env: Env): Promise<PollStats> {
 
   let scanned = 0;
   let answered = 0;
+  let errored = 0;
   const skipped: PollStats["skipped"] = {};
   const marks: Array<Promise<void>> = [];
 
@@ -71,13 +92,27 @@ export async function handleMentions(env: Env): Promise<PollStats> {
     scanned++;
     if (alreadyHandled[i]) continue;
     const [settings, exclude] = await replyContext();
-    const outcome = await replyToPost(env, m, settings, exclude, handle, {
-      alreadyChecked: true, // the batched prefetch above already answered this
-    });
+    // One poisoned mention (a model runaway, a transient API failure) must not cost
+    // every mention behind it: this loop is serial, so an unhandled throw here would
+    // strand the rest of the batch on this poll and every later one, until the same
+    // mention stopped failing.
+    let outcome: ReplyOutcome;
+    try {
+      outcome = await replyToPost(env, m, settings, exclude, handle, {
+        alreadyChecked: true, // the batched prefetch above already answered this
+      });
+    } catch (err) {
+      errored++;
+      console.error("replyToPost failed", m.uri, err);
+      // Terminal, unlike `no-match`: the throw may have come after the reply was
+      // published, so a retry could answer the same post twice.
+      marks.push(markHandled(env, m.uri));
+      continue;
+    }
     if (outcome.replied) {
       answered++;
       // Nothing later in the loop depends on the mark landing; it is awaited
-      // before the cursor advances, which is what keeps the run idempotent.
+      // before the run ends, which is what keeps the next poll from repeating it.
       marks.push(markHandled(env, m.uri));
     } else if (outcome.reason === "no-match") {
       // Not a verdict on the post, only on the corpus/settings at this instant —
@@ -96,11 +131,7 @@ export async function handleMentions(env: Env): Promise<PollStats> {
   }
 
   await Promise.all(marks);
-  // Only when it actually moved. Bluesky returns a cursor on every call, so writing
-  // unconditionally spent a KV write on every poll however quiet — the cost that
-  // scales with cron frequency rather than with how much there is to do.
-  if (next && next !== cursor) await setNotifCursor(env, next);
-  return { scanned, answered, skipped };
+  return { scanned, answered, errored, skipped };
 }
 
 export interface ReplyOutcome {
