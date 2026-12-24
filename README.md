@@ -35,7 +35,7 @@ keeping the LLM prompt short.
 
 - **Vectorize** — semantic index over short candidate lyric lines.
 - **D1** — band/song metadata, the lyric-line corpus, and a fetch cache.
-- **KV** — Bluesky session tokens, the notification cursor, and dedupe sets.
+- **KV** — Bluesky session tokens and dedupe sets.
 - **Cron Triggers** — reply polling, scheduled posts, weekly corpus refresh.
 
 ### Passages, not fragments
@@ -66,8 +66,22 @@ deliberately conservative:
 
 ## Dashboard
 
-Visit `https://<your-worker>.workers.dev/dashboard?key=<MANUAL_TRIGGER_KEY>` once — a session cookie is set so
-subsequent visits don't need the key.
+Visit `https://<your-worker>.workers.dev/dashboard`. The live Worker sits behind
+[Cloudflare Access](https://developers.cloudflare.com/workers/configuration/cloudflare-access/), so you sign in
+there and the dashboard opens; a session cookie then covers its buttons. Without Access in front (local dev, or
+a fresh deployment), open `/dashboard?key=<MANUAL_TRIGGER_KEY>` once instead.
+
+### Cloudflare Access
+
+Two self-hosted applications, configured in Zero Trust rather than in this repo:
+
+| Application | Covers | Policy |
+| --- | --- | --- |
+| `bluesky-grunge-bot admin` | The whole Worker, preview URLs included | Allow: owner's email |
+| `bluesky-grunge-bot /run (key-guarded scripts)` | `/run/*` on the production hostname | Bypass: the Worker checks `MANUAL_TRIGGER_KEY` |
+
+The second exists so `./scripts/cf.sh` can call `/run/*` without a browser sign-in. Crons don't go through
+Access. If you add a custom domain, the first application covers it automatically but the second does not.
 
 It gives you:
 
@@ -98,7 +112,8 @@ reply path, and for answering a post the bot was never tagged in.
 It honours `DRY_RUN`: with dry run on it composes, records and shows you the reply
 without publishing. The panel says which mode it is in before you click.
 
-Same thing over the API:
+Same thing over the API (local dev; the live `/api/*` is behind Access, which
+redirects `curl` to a sign-in page):
 
 ```bash
 curl -s -X POST "$URL/api/reply-to?key=$KEY" \
@@ -106,13 +121,19 @@ curl -s -X POST "$URL/api/reply-to?key=$KEY" \
   -d '{"url":"https://bsky.app/profile/someone.bsky.social/post/3k2a…"}'
 ```
 
-The bot answers a given post once. Asking again returns
+The bot answers a given post once, and the poller only considers mentions and replies from
+the last 24 hours. Use this route for anything older, or for a post by one of the sibling
+bots, which the poller ignores so they can't answer each other in a loop. Asking again returns
 `{"replied": false, "reason": "already-answered"}` rather than publishing a second
 reply — pass `"force": true` (or tick **reply again** in the panel) when a repeat is
 what you actually want. Exception: a post the poller skipped with `"reason":
 "no-match"` (no suitable lyric at the time) is never marked answered, so pasting it
 here — with no `force` needed — gives it a fresh attempt against the current corpus
 and settings.
+
+If a reply attempt fails with an error, the poller logs it, counts it as `errored` in
+**Recent runs**, marks the post answered and moves on, so it can't hold up other
+mentions. To try that post again, paste it here with **reply again** ticked.
 
 Replying to a post that is itself a reply threads under the original root, not
 under the post you pasted.
@@ -287,11 +308,12 @@ cp .dev.vars.example .dev.vars   # fill in your values (git-ignored)
 npm run dev
 ```
 
-Manual routes (all require `?key=<MANUAL_TRIGGER_KEY>`):
+Manual routes (all require `?key=<MANUAL_TRIGGER_KEY>`; on the live Worker everything
+outside `/run/*` also needs a Cloudflare Access sign-in):
 
 | Route | Does |
 | --- | --- |
-| `GET /health` | Status + corpus line count + dry-run flag (no auth) |
+| `GET /health` | Status + corpus line count + dry-run flag (no key) |
 | `GET /dashboard` | Analytics, post list, voting, tuning |
 | `GET /run/build-corpus[&maxBands=&tracksPerBand=&force=1]` | Fetch tracks + lyric lines into D1 |
 | `GET /run/embed` | Embed pending lines into Vectorize |
