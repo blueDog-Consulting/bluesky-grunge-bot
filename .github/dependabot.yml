@@ -5,9 +5,9 @@ version: 2
 # quietly ageing until they turn into an advisory.
 #
 # Note what Dependabot cannot do here: it only proposes bumps that can actually
-# resolve. `miniflare` pins `undici` to an exact version, so when undici had an
-# advisory Dependabot had no legal version to move to and opened nothing at all
-# — five alerts, zero PRs. Updating wrangler, or a temporary `overrides` block in
+# resolve. `miniflare` pins `undici` to an exact version, so when undici has an
+# advisory Dependabot has no legal version to move to and opens nothing at all.
+# Updating wrangler, or a temporary `overrides` block in
 # package.json, is the way out. A quiet Dependabot is not proof of a healthy tree; check the alerts too.
 updates:
   - package-ecosystem: npm
@@ -24,8 +24,7 @@ updates:
     # `@atproto/api` is deliberately left out of every group. It is the only
     # production dependency — see AGENTS.md, "Runtime deps are precious" — so it
     # gets its own PR and its own read, not a line in a batch of tooling bumps.
-    # It is currently declared as "latest", which means the installed version can
-    # drift without any PR at all; treat a bump PR here as a chance to pin it.
+    # It is pinned to an exact version, so only a merged PR can change what ships.
 
   - package-ecosystem: github-actions
     directory: /

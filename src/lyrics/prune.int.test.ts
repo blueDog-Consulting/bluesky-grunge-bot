@@ -3,6 +3,10 @@ import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import { pruneRemovedBands } from "./corpus";
 import type { Env } from "./../env";
+import bandsData from "./../../data/bands.json";
+
+const KEPT = bandsData.bands[0]!.name;
+const KEPT_SQL = `'${KEPT.replaceAll("'", "''")}'`;
 
 /** A D1-shaped adapter over real SQLite, with foreign keys ENFORCED. */
 function d1(db: DatabaseSync) {
@@ -27,11 +31,11 @@ describe("pruneRemovedBands against real SQLite", () => {
     // repo root. An absolute path passes only on the machine that wrote it.
     db.exec(readFileSync("schema.sql", "utf8"));
     db.exec(`
-      INSERT INTO bands (id, name) VALUES (1, 'Deleted Band'), (2, 'Nirvana');
+      INSERT INTO bands (id, name) VALUES (1, 'Deleted Band'), (2, ${KEPT_SQL});
       INSERT INTO songs (id, band_id, title) VALUES (1, 1, 'A'), (2, 2, 'B');
       INSERT INTO lyric_lines (id, song_id, band_name, song_title, line, char_len, embedded, pos, candidate)
         VALUES ('g1', 1, 'Deleted Band', 'A', 'a synthetic line', 16, 1, 0, 1),
-               ('k1', 2, 'Nirvana', 'B', 'another synth line', 18, 1, 0, 1);
+               ('k1', 2, ${KEPT_SQL}, 'B', 'another synth line', 18, 1, 0, 1);
       INSERT INTO fetch_cache (cache_key, status, fetched_at)
         VALUES ('lrclib:deleted band:a', 'hit', 1), ('lrclib:nirvana:b', 'hit', 1);
       INSERT INTO posts (kind, text, line_id, band_name, created_at, dry_run)
@@ -49,7 +53,7 @@ describe("pruneRemovedBands against real SQLite", () => {
     expect(stats.bandsRemoved).toEqual(["Deleted Band"]);
     expect(deleted.flat()).toEqual(["g1"]);
     expect(db.prepare("SELECT id FROM lyric_lines").all()).toEqual([{ id: "k1" }]);
-    expect(db.prepare("SELECT name FROM bands").all()).toEqual([{ name: "Nirvana" }]);
+    expect(db.prepare("SELECT name FROM bands").all()).toEqual([{ name: KEPT }]);
     expect(db.prepare("SELECT cache_key FROM fetch_cache").all()).toEqual([
       { cache_key: "lrclib:nirvana:b" },
     ]);
