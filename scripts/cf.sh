@@ -189,10 +189,10 @@ worker_name() {
 # namespace with the SAME title: the second bot's create silently fails as a
 # duplicate and any lookup by that title returns the first bot's namespace.
 #
-# That is what happened here. KV caches the Bluesky session, so this Worker
-# resumed the other bot's session and posted under its handle — with correct
-# secrets and no error, because BLUESKY_HANDLE is only read when no cached session
-# is valid. Qualifying the title with the Worker name is what makes it unique.
+# KV caches the Bluesky session, so the second Worker then resumes the first bot's
+# session and posts under its handle — with correct secrets and no error, because
+# BLUESKY_HANDLE is only read when no cached session is valid. Qualifying the title
+# with the Worker name is what makes it unique.
 kv_title() { printf '%s-%s' "$(worker_name)" "$KV_BINDING"; }
 
 # Look up a resource id by name from wrangler's JSON listings, so we never parse
