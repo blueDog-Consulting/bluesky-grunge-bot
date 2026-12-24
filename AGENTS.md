@@ -11,12 +11,10 @@ A Bluesky bot running on **Cloudflare Workers** that:
 
 The contextual match runs entirely on the Cloudflare stack — no external LLM key. See `README.md` for setup/deploy.
 
-## This bot posts for real once deployed
+## This bot is live
 
-`wrangler.jsonc` ships with `DRY_RUN` set to `"false"`, so the first successful deploy starts posting to
-whatever Bluesky account the secrets point at. **Anything you change in the reply or post path affects
-public posts on the next deploy.** There is no staging environment. Set `DRY_RUN` to `"true"` for the first
-deploy if you want to watch the logs before it speaks.
+`DRY_RUN` is `"false"` and the crons are running against a real Bluesky account. **Anything you change in
+the reply or post path affects public posts on the next deploy.** There is no staging environment.
 
 Consequences worth holding onto:
 
@@ -53,7 +51,8 @@ This is the most important constraint in the project. **Do not weaken it without
 Single TypeScript Worker, cron-driven. Two entry points in `src/index.ts`:
 
 - `scheduled(event)` — routes by `event.cron` to: notification poll, original post, corpus refresh.
-- `fetch(request)` — `/health` plus guarded `/run/*` manual triggers (require `?key=<MANUAL_TRIGGER_KEY>`).
+- `fetch(request)` — `/dashboard`, the `/api/*` JSON API, `/health`, and `/run/*` manual triggers. `/api/*` and
+  `/run/*` need the session cookie or `?key=<MANUAL_TRIGGER_KEY>`.
 
 Cloudflare bindings (see `wrangler.jsonc` / `src/env.ts`):
 
@@ -62,16 +61,14 @@ Cloudflare bindings (see `wrangler.jsonc` / `src/env.ts`):
 | `AI` | Workers AI — embeddings + best-line selection |
 | `LYRICS_INDEX` | Vectorize — semantic search over lyric lines |
 | `DB` | D1 — bands, songs, lyric_lines, fetch_cache (`schema.sql`) |
-| `STATE` | KV — Bluesky session, dedupe sets |
+| `STATE` | KV — Bluesky session, dedupe flags, dashboard settings |
+
+`wrangler.jsonc` also binds the same index as `VECTORIZE`. Nothing reads it; use `LYRICS_INDEX`.
 
 ### Data flow
 
-```
-reply:   @mention -> embed post -> Vectorize topK -> decision model scores every line -> best not used recently
-                  -> composeQuote (expand to passage + attribute) -> reply
-post:    cron -> random corpus line (recent-use dedupe) -> composeQuote -> original post
-corpus:  cron -> MusicBrainz track titles -> lyrics API -> positioned lines -> embed -> Vectorize + D1
-```
+Diagrams of every flow, the D1 and KV layout, access and deploys are in
+[`docs/architecture.md`](docs/architecture.md). Update them in the same change as the code they describe.
 
 Retrieval is two-stage on purpose: wide vector recall (`MATCH_TOP_K`), then a decision model
 (`AI_TEXT_MODEL`) judges all of those lines against the post. The cross-encoder (`AI_RERANK_MODEL`) runs in
@@ -112,10 +109,11 @@ text. The variable keeps its old name because it is recorded on every row as `te
 | `src/originalPost.ts` | `publishOriginal` w/ recent-use dedupe |
 | `src/lyrics/fetch.ts` | LRCLIB + lyrics.ovh clients, `extractLines`, D1-cached |
 | `src/lyrics/corpus.ts` | `buildCorpus`, `backfillPositions`, `embedPending`, `lineId` |
+| `docs/architecture.md` | Diagrams of the flows, data model, access and deploys |
 | `migrations/*.sql` | Schema changes for deployed databases; tracked in a ledger (see its README) |
 | `src/state.ts` | KV session/dedupe + corpus-table D1 helpers |
 | `data/bands.json` | Curated 1990s grunge band list (names only). Seed **input**, not a live filter — removing a name needs `/run/prune`, since `buildCorpus` only ever adds |
-| `scripts/cf.sh` | Account-pinned wrangler wrapper (provision / schema / migrate / secrets / deploy / seed / backfill) |
+| `scripts/cf.sh` | Account-pinned wrangler wrapper (provision / schema / migrate / secrets / deploy / seed / backfill / prune) |
 
 ## Test map
 
@@ -152,6 +150,13 @@ one via a cached OAuth session. Go through `./scripts/cf.sh`, which requires an
 explicit API token + account id and confirms the target first. Real tokens live in
 `.dev.vars` (git-ignored, one file per account as `.dev.vars.<profile>`) — never
 read, echo, or commit them.
+
+**The KV namespace binding is an identity boundary, not just storage.** KV holds the cached Bluesky
+session, and `createAgent` resumes it *before* ever consulting `BLUESKY_HANDLE`. A Worker bound to another
+bot's namespace therefore posts under that bot's handle, with correct secrets and no error. That happened:
+this bot once replied as the pop-punk bot. Namespaces are now titled `<worker-name>-<binding>`, and
+`cf.sh deploy` calls `assert_kv_binding`, which refuses a KV id that belongs to another Worker. Workers Builds
+does not run that check, so review any change to `kv_namespaces` by hand.
 
 **Merging to `main` deploys to the live bot.** Cloudflare Workers Builds watches `main`, runs
 `npm install`, the typecheck and the tests, then `npx wrangler deploy` with its own build
@@ -417,9 +422,12 @@ made without asking.
 
 ## Git / workflow
 
-- Default working branch for agent tasks: `claude/bluesky-grunge-bot`. `main` holds the source of
-  truth.
-- Do **not** open a PR unless explicitly asked.
+- Work on a `claude/<topic>` branch cut from the latest `main`, and say which one. `main` is what is live.
+- Do **not** open a PR or merge to `main` unless explicitly asked: a merge deploys to the live bot.
+- The pop-punk repo ([`blueDog-Consulting/pop-punk-bluesky`](https://github.com/blueDog-Consulting/pop-punk-bluesky))
+  is a near-copy of this one. When you fix a bug here, check for it there. Besides genre and accent colors, only
+  this repo has `prune`, retries `no-match` mentions and reports `skipped` counts; only pop-punk has the daily
+  `embed` cron.
 - **Never force-push, and never amend a commit that has been pushed.** The user pulls from these branches
   and commits alongside. An amended commit does not replace the one they already have — the two become
   siblings, and the merge that reunites them can keep the *old* side. That happened: a typecheck error was
