@@ -6,6 +6,10 @@ import {
   VECTORIZE_DELETE_MAX_IDS,
 } from "./corpus";
 import type { Env } from "./../env";
+import bandsData from "./../../data/bands.json";
+
+// Names really on the seed list, whatever it holds.
+const SEEDED = bandsData.bands.map((b) => b.name);
 
 describe("lineId", () => {
   /**
@@ -130,7 +134,7 @@ describe("backfillPositions", () => {
 describe("pruneRemovedBands", () => {
   /**
    * `data/bands.json` is the real seed list, so a band that is genuinely in it
-   * ("Nirvana") must survive and one that never was ("Deleted Band") must go.
+   * must survive and one that never was ("Deleted Band") must go.
    * Asserting against the real file keeps the test honest about what the list
    * means, rather than proving a stub filters a stub.
    */
@@ -166,7 +170,7 @@ describe("pruneRemovedBands", () => {
 
   it("removes only the bands the seed list no longer names", async () => {
     const { env, deletedVectors } = makeEnv({
-      Nirvana: ["keep1", "keep2"],
+      [SEEDED[0]!]: ["keep1", "keep2"],
       "Deleted Band": ["gone1", "gone2"],
     });
 
@@ -233,7 +237,7 @@ describe("pruneRemovedBands", () => {
   });
 
   it("does nothing when the corpus already matches the seed list", async () => {
-    const { env, deletedVectors } = makeEnv({ Nirvana: ["a"], "Pearl Jam": ["b"] });
+    const { env, deletedVectors } = makeEnv(Object.fromEntries(SEEDED.slice(0, 2).map((name) => [name, [name]])));
     const stats = await pruneRemovedBands(env);
 
     expect(stats).toEqual({ bandsRemoved: [], linesRemoved: 0, vectorsRemoved: 0 });

@@ -110,6 +110,7 @@ text. The variable keeps its old name because it is recorded on every row as `te
 | `src/lyrics/fetch.ts` | LRCLIB + lyrics.ovh clients, `extractLines`, D1-cached |
 | `src/lyrics/corpus.ts` | `buildCorpus`, `backfillPositions`, `embedPending`, `lineId` |
 | `docs/architecture.md` | Diagrams of the flows, data model, access and deploys |
+| `docs/make-your-own.md` | Steps for turning a copy into another bot. Update it when setup, resource names or genre-specific code change |
 | `migrations/*.sql` | Schema changes for deployed databases; tracked in a ledger (see its README) |
 | `src/state.ts` | KV session/dedupe + corpus-table D1 helpers |
 | `data/bands.json` | Curated 1990s grunge band list (names only). Seed **input**, not a live filter — removing a name needs `/run/prune`, since `buildCorpus` only ever adds |
