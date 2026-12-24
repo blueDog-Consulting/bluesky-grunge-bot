@@ -175,22 +175,25 @@ explicit API token + account id and confirms the target first. Real tokens live 
 `.dev.vars` (git-ignored, one file per account as `.dev.vars.<profile>`) — never
 read, echo, or commit them.
 
+**Merging to `main` deploys to the live bot.** Cloudflare Workers Builds watches `main`, runs
+`npm install`, the typecheck and the tests, then `npx wrangler deploy` with its own build
+token. A failed build leaves the running version in place. It does **not** apply migrations:
+run `./scripts/cf.sh schema` before merging code that needs a new column. The build
+settings live in the Cloudflare dashboard (Worker → Settings → Builds), not in this repo.
+
 Always run `npm test` and `npm run typecheck` before committing; both must pass.
 
 ## Conventions
 
-- **Runtime deps are precious.** The only production dependency is `@atproto/api`. Everything else is dev
+- **Runtime deps are precious.** The only production dependency is `@atproto/api`, pinned to an exact version
+  so that updating dev tooling can't change the code that ships. Everything else is dev
   tooling (wrangler, vitest, types). Don't add runtime deps without a strong reason — Workers bundle size and
   cold-start matter, and more deps means more audit surface.
-- **The `undici` override in `package.json` is load-bearing — don't delete it as cruft.** `miniflare` (via
-  `wrangler`) pins `undici` to an *exact* version rather than a range, so when an advisory lands there is no
-  version Dependabot is allowed to bump to: it opens nothing and the alerts just pile up. That is exactly what
-  happened at `undici` 7.28.0 — one high and four medium alerts, zero PRs. `"overrides": { "undici": "^7.29.0" }`
-  is the only lever that moves it. The caret is deliberate, so future 7.x patches flow in instead of the pin
-  going stale. None of this reaches production: `undici` is dev-only (`"dev": true` in the lockfile), the Worker
-  uses workerd's built-in global `fetch`, and the vitest suite runs a plain `node` environment, so only
-  `npm run dev` ever loads it. Drop the override once miniflare itself pins `>=7.29.0` — and re-check
-  `npm ls undici` when you do.
+- **A quiet Dependabot can hide a stuck alert.** `miniflare` (via `wrangler`) pins `undici` to an *exact* version,
+  so when an advisory lands there may be no version Dependabot is allowed to bump to: it opens nothing and the
+  alerts pile up. That happened at `undici` 7.28.0. Updating `wrangler` normally fixes it. If it doesn't, add an
+  `overrides` entry for `undici` in `package.json`, on the major version `miniflare` asks for, and drop it once
+  `miniflare` catches up. `undici` is dev-only and never ships in the Worker.
 - **`DRY_RUN` is the one switch between logging and posting publicly, and it fails safe**: only the exact
   string `"false"` goes live, so a typo or a missing var keeps the bot quiet (pinned by a test in
   `env.test.ts`). It is currently `"false"` — see "This bot is live" above. Never make tests or examples

@@ -7,8 +7,8 @@ version: 2
 # Note what Dependabot cannot do here: it only proposes bumps that can actually
 # resolve. `miniflare` pins `undici` to an exact version, so when undici had an
 # advisory Dependabot had no legal version to move to and opened nothing at all
-# — five alerts, zero PRs. That is what the `overrides` block in package.json is
-# for. A quiet Dependabot is not proof of a healthy tree; check the alerts too.
+# — five alerts, zero PRs. Updating wrangler, or a temporary `overrides` block in
+# package.json, is the way out. A quiet Dependabot is not proof of a healthy tree; check the alerts too.
 updates:
   - package-ecosystem: npm
     directory: /
