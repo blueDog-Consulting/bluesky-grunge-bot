@@ -34,7 +34,7 @@ describe("idle-poll cost", () => {
     return {
       env: {
         STATE: {
-          get: async (k: string) => (k === "bsky:notif_cursor" ? "CUR" : null),
+          get: async () => null,
           put: async (k: string) => {
             writes.push(k);
           },
@@ -68,23 +68,14 @@ describe("idle-poll cost", () => {
     };
   }
 
-  it("writes nothing to KV when the cursor has not moved", async () => {
+  it("writes nothing to KV on an idle poll", async () => {
     const { env, writes } = makeEnv();
-    vi.spyOn(bluesky, "listMentions").mockResolvedValue({ mentions: [], cursor: "CUR" });
+    vi.spyOn(bluesky, "listMentions").mockResolvedValue([]);
 
     const stats = await handleMentions(env);
 
     expect(stats).toEqual({ scanned: 0, answered: 0, errored: 0, skipped: {} });
-    expect(writes).toEqual([]); // Bluesky returns a cursor every call; unchanged = no write
-  });
-
-  it("writes the cursor once when it does move", async () => {
-    const { env, writes } = makeEnv();
-    vi.spyOn(bluesky, "listMentions").mockResolvedValue({ mentions: [], cursor: "NEXT" });
-
-    await handleMentions(env);
-
-    expect(writes).toEqual(["bsky:notif_cursor"]);
+    expect(writes).toEqual([]);
   });
 });
 
@@ -136,7 +127,7 @@ describe("skip handling in the poll loop", () => {
 
   it("leaves a no-match mention unmarked, so it isn't skipped forever", async () => {
     const { env, puts } = makeEnv();
-    vi.spyOn(bluesky, "listMentions").mockResolvedValue({ mentions: [mention], cursor: "CUR" });
+    vi.spyOn(bluesky, "listMentions").mockResolvedValue([mention]);
 
     const stats = await handleMentions(env);
 
@@ -146,10 +137,7 @@ describe("skip handling in the poll loop", () => {
 
   it("marks an unsafe mention handled, since retrying the same text can't change the outcome", async () => {
     const { env, puts } = makeEnv();
-    vi.spyOn(bluesky, "listMentions").mockResolvedValue({
-      mentions: [{ ...mention, text: "@bot.bsky.social kys" }],
-      cursor: "CUR",
-    });
+    vi.spyOn(bluesky, "listMentions").mockResolvedValue([{ ...mention, text: "@bot.bsky.social kys" }]);
 
     const stats = await handleMentions(env);
 
@@ -174,13 +162,10 @@ describe("skip handling in the poll loop", () => {
         }),
       },
     });
-    vi.spyOn(bluesky, "listMentions").mockResolvedValue({
-      mentions: [
-        { ...mention, uri: "at://m1" },
-        { ...mention, uri: "at://m2" },
-      ],
-      cursor: "NEXT",
-    });
+    vi.spyOn(bluesky, "listMentions").mockResolvedValue([
+      { ...mention, uri: "at://m1" },
+      { ...mention, uri: "at://m2" },
+    ]);
     vi.spyOn(bluesky, "reply").mockResolvedValue({ uri: "at://reply", cid: "r" });
     vi.spyOn(console, "error").mockImplementation(() => {});
 
@@ -191,6 +176,44 @@ describe("skip handling in the poll loop", () => {
     // leaving it unmarked would risk answering it twice.
     expect(puts).toContain("handled:at://m1");
     expect(puts).toContain("handled:at://m2");
+  });
+});
+
+describe("which mentions a poll considers", () => {
+  const from = (uri: string, authorDid: string) => ({
+    uri,
+    cid: "c",
+    reason: "reply" as const,
+    authorHandle: "someone.bsky.social",
+    authorDid,
+    text: "nice one",
+    root: { uri, cid: "c" },
+    parent: { uri, cid: "c" },
+  });
+  // Everything already handled, so the poll stops before any AI work.
+  const env = {
+    STATE: { get: async () => "1", put: async () => {} },
+    DB: { prepare: () => ({ all: async () => ({ results: [] }) }) },
+    BLUESKY_HANDLE: "bot.bsky.social",
+  } as unknown as Env;
+
+  it("looks back one day, well inside the 30-day life of a handled flag", async () => {
+    const list = vi.spyOn(bluesky, "listMentions").mockResolvedValue([]);
+    const before = Date.now();
+    await handleMentions(env);
+    const since = list.mock.calls[0]![1];
+    expect(since).toBeGreaterThanOrEqual(before - 24 * 60 * 60 * 1000);
+    expect(since).toBeLessThanOrEqual(Date.now() - 24 * 60 * 60 * 1000);
+  });
+
+  it("never answers the sibling bots, which would answer back forever", async () => {
+    vi.spyOn(bluesky, "listMentions").mockResolvedValue([
+      from("at://pop", "did:plc:5dpkeci4oeiihjhwvpamh3cq"),
+      from("at://grunge", "did:plc:5p6iao2ysk75s2s4mci7hmbw"),
+      from("at://jerbot", "did:plc:dqf6v66ln6vdvinelyajjzpb"),
+      from("at://person", "did:plc:x"),
+    ]);
+    expect((await handleMentions(env)).scanned).toBe(1);
   });
 });
 
