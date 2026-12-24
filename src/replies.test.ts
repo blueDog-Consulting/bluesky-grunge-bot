@@ -74,7 +74,7 @@ describe("idle-poll cost", () => {
 
     const stats = await handleMentions(env);
 
-    expect(stats).toEqual({ scanned: 0, answered: 0, skipped: {} });
+    expect(stats).toEqual({ scanned: 0, answered: 0, errored: 0, skipped: {} });
     expect(writes).toEqual([]); // Bluesky returns a cursor every call; unchanged = no write
   });
 
@@ -140,7 +140,7 @@ describe("skip handling in the poll loop", () => {
 
     const stats = await handleMentions(env);
 
-    expect(stats).toEqual({ scanned: 1, answered: 0, skipped: { "no-match": 1 } });
+    expect(stats).toEqual({ scanned: 1, answered: 0, errored: 0, skipped: { "no-match": 1 } });
     expect(puts.some((k) => k.startsWith("handled:"))).toBe(false);
   });
 
@@ -153,8 +153,44 @@ describe("skip handling in the poll loop", () => {
 
     const stats = await handleMentions(env);
 
-    expect(stats).toEqual({ scanned: 1, answered: 0, skipped: { unsafe: 1 } });
+    expect(stats).toEqual({ scanned: 1, answered: 0, errored: 0, skipped: { unsafe: 1 } });
     expect(puts.some((k) => k.startsWith("handled:"))).toBe(true);
+  });
+
+  it("isolates a throwing mention, so the ones behind it are still answered", async () => {
+    // First embed call (the first mention's) fails; the second mention then gets a
+    // single vector hit, so its pick short-circuits.
+    let calls = 0;
+    const { env, puts } = makeEnv({
+      AI: {
+        run: async () => {
+          if (++calls === 1) throw new Error("model error");
+          return { data: [[0.1]] };
+        },
+      },
+      LYRICS_INDEX: {
+        query: async () => ({
+          matches: [{ id: "L1", score: 0.9, metadata: { line: "a line", band: "B", song: "S" } }],
+        }),
+      },
+    });
+    vi.spyOn(bluesky, "listMentions").mockResolvedValue({
+      mentions: [
+        { ...mention, uri: "at://m1" },
+        { ...mention, uri: "at://m2" },
+      ],
+      cursor: "NEXT",
+    });
+    vi.spyOn(bluesky, "reply").mockResolvedValue({ uri: "at://reply", cid: "r" });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const stats = await handleMentions(env);
+
+    expect(stats).toEqual({ scanned: 2, answered: 1, errored: 1, skipped: {} });
+    // The failing one is marked too: a throw can land after the reply went out, so
+    // leaving it unmarked would risk answering it twice.
+    expect(puts).toContain("handled:at://m1");
+    expect(puts).toContain("handled:at://m2");
   });
 });
 

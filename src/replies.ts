@@ -36,6 +36,9 @@ export function cleanPostText(text: string, handle: string): string {
 export interface PollStats {
   scanned: number;
   answered: number;
+  /** Mentions whose reply attempt threw (e.g. an AI/model failure). Still marked
+   *  handled — see the loop below — so this counts mentions given up on, not retries. */
+  errored: number;
   /** Why the rest weren't answered, so a quiet run is distinguishable from a broken one. */
   skipped: Partial<Record<"empty" | "unsafe" | "no-match", number>>;
 }
@@ -64,6 +67,7 @@ export async function handleMentions(env: Env): Promise<PollStats> {
 
   let scanned = 0;
   let answered = 0;
+  let errored = 0;
   const skipped: PollStats["skipped"] = {};
   const marks: Array<Promise<void>> = [];
 
@@ -71,9 +75,23 @@ export async function handleMentions(env: Env): Promise<PollStats> {
     scanned++;
     if (alreadyHandled[i]) continue;
     const [settings, exclude] = await replyContext();
-    const outcome = await replyToPost(env, m, settings, exclude, handle, {
-      alreadyChecked: true, // the batched prefetch above already answered this
-    });
+    // One poisoned mention (a model runaway, a transient API failure) must not cost
+    // every mention behind it: this loop is serial, so an unhandled throw here would
+    // strand the rest of the batch on this poll and every later one, until the same
+    // mention stopped failing.
+    let outcome: ReplyOutcome;
+    try {
+      outcome = await replyToPost(env, m, settings, exclude, handle, {
+        alreadyChecked: true, // the batched prefetch above already answered this
+      });
+    } catch (err) {
+      errored++;
+      console.error("replyToPost failed", m.uri, err);
+      // Terminal, unlike `no-match`: the throw may have come after the reply was
+      // published, so a retry could answer the same post twice.
+      marks.push(markHandled(env, m.uri));
+      continue;
+    }
     if (outcome.replied) {
       answered++;
       // Nothing later in the loop depends on the mark landing; it is awaited
@@ -100,7 +118,7 @@ export async function handleMentions(env: Env): Promise<PollStats> {
   // unconditionally spent a KV write on every poll however quiet — the cost that
   // scales with cron frequency rather than with how much there is to do.
   if (next && next !== cursor) await setNotifCursor(env, next);
-  return { scanned, answered, skipped };
+  return { scanned, answered, errored, skipped };
 }
 
 export interface ReplyOutcome {

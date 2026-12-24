@@ -389,9 +389,15 @@ made without asking.
   it was left alone because Bluesky write rate limits, not CPU, are the real ceiling and exceeding them is
   worse than being slow.
 - ~~**`PollStats` collapses every skip reason into one number.**~~ Fixed: `handleMentions` now returns
-  `skipped: { empty?, unsafe?, "no-match"? }` alongside `scanned`/`answered`, so a quiet run ("40 scanned, 0
+  `skipped: { empty?, unsafe?, "no-match"? }` alongside `scanned`/`answered`/`errored`, so a quiet run ("40 scanned, 0
   answered") is distinguishable on the dashboard's **Recent runs** panel from the corpus going unembedded or
   the safety filter over-firing.
+- **A mention whose reply throws is given up on, not retried.** `handleMentions` catches per mention, counts
+  it in `errored`, logs `replyToPost failed`, and marks it `handled`, so one bad mention can't block the ones
+  behind it. It is marked because the throw may come *after* the reply was
+  published, where a retry would double-reply. The trade-off: a mention that hits a brief AI or Bluesky outage
+  gets no automatic second attempt. Answer it from the dashboard's **Reply to a post** panel with **reply
+  again** ticked.
 - **A `no-match` mention is left unmarked in KV, unlike `empty`/`unsafe`.** `empty`/`unsafe` are pure
   functions of the post text — retrying changes nothing, so those are marked `handled` and never revisited.
   `no-match` depends on the corpus/settings at that instant, which change over time, so it is deliberately

@@ -114,6 +114,10 @@ what you actually want. Exception: a post the poller skipped with `"reason":
 here — with no `force` needed — gives it a fresh attempt against the current corpus
 and settings.
 
+If a reply attempt fails with an error, the poller logs it, counts it as `errored` in
+**Recent runs**, marks the post answered and moves on, so it can't hold up other
+mentions. To try that post again, paste it here with **reply again** ticked.
+
 Replying to a post that is itself a reply threads under the original root, not
 under the post you pasted.
 
